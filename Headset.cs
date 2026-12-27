@@ -18,7 +18,7 @@ namespace H3ModLoader
 
     public class Headset
     {
-        public const string Game = "com.rustltd.h3vr2", Base = "/sdcard/Android/data/com.rustltd.h3vr2/files/H3Loader", On = Base + "/mustard", Off = Base + "/mustard-off", PluginDir = "/sdcard/Android/data/com.rustltd.h3vr2/files/BepInEx/plugins";
+        public const string Game = "com.rustltd.h3vr2", Base = "/sdcard/Android/data/com.rustltd.h3vr2/files/H3Loader", On = Base + "/mustard", Off = Base + "/mustard-off", PluginDir = "/sdcard/Android/data/com.rustltd.h3vr2/files/BepInEx/plugins", Tmp = "/data/local/tmp/h3ml-";
         public string Adb;
         readonly Dictionary<string, KeyValuePair<string, ModInfo>> seen = new Dictionary<string, KeyValuePair<string, ModInfo>>();   // serial|name|size|time -> checksum, manifest
 
@@ -119,7 +119,7 @@ namespace H3ModLoader
         public async Task<Result> Put(string serial, List<Wanted> pack, List<string> mine, Action<string, double> say, CancellationToken stop)
         {
             var no = await Ready(serial); if (no != null) throw new HeadsetError(no); var z = new Result(); say("Looking at what is on the headset", 0);
-            await Shell(serial, "mkdir -p " + On + " " + Off + "; rm -f " + On + "/*.part", 30000);
+            await Shell(serial, "mkdir -p " + On + " " + Off + "; chmod 777 " + On + " 2>/dev/null; rm -f " + On + "/*.part " + Tmp + "*", 30000);
             var there = await List(serial, mine, pack, true); var push = new List<Wanted>();
             foreach (var w in pack)
             {
@@ -128,26 +128,31 @@ namespace H3ModLoader
             }
             foreach (var o in there.Where(o => o.on && !o.inPack && o.mine)) { await Switch(serial, o.name, false); z.off++; }
             long all = push.Sum(w => w.size), done = 0;
-            if (push.Count > 0) { var df = (await Shell(serial, "df -k /sdcard | tail -n 1")).Split(new[] { ' ', '\n' }, StringSplitOptions.RemoveEmptyEntries); long free; if (df.Length > 3 && long.TryParse(df[3], out free) && free * 1024 < all + (300L << 20)) throw new HeadsetError("Not enough space on the headset: " + Say.Mb(all) + " needed, " + Say.Mb(free * 1024) + " free."); }
+            if (push.Count > 0) { var df = (await Shell(serial, "df -k /sdcard | tail -n 1")).Split(new[] { ' ', '\n' }, StringSplitOptions.RemoveEmptyEntries); long free; if (df.Length > 3 && long.TryParse(df[3], out free) && free * 1024 < all + push.Max(w => w.size) + (300L << 20)) throw new HeadsetError("Not enough space on the headset: " + Say.Mb(all) + " needed, " + Say.Mb(free * 1024) + " free."); }
             foreach (var w in push)
             {
                 await Copy(serial, w, On, done, all, say, stop); if (!mine.Contains(w.name)) mine.Add(w.name); done += w.size; z.copied++; z.bytes += w.size;
             }
             say("Checking", 1); z.others = (await List(serial, mine, pack, false)).Where(o => o.on && !o.inPack).ToList(); z.game = await Version(serial); z.playing = await Playing(serial); return z;
         }
-        /// <summary>One file, checked on the headset before it gets its real name.</summary>
+        /// <summary>One file, checked on the headset before it gets its real name. It goes through the headset's own temp folder: newer headsets don't let adb push straight into a game's folder ("remote fchown failed").</summary>
         async Task Copy(string serial, Wanted w, string dir, long done, long all, Action<string, double> say, CancellationToken stop)
         {
-                string part = dir + "/" + w.name + ".part"; bool good = false;
+            string tmp = Tmp + Guid.NewGuid().ToString("N"), part = dir + "/" + w.name + ".part"; bool good = false;
+            try
+            {
                 for (int n = 0; n < 2 && !good; n++)
                 {
-                    stop.ThrowIfCancellationRequested(); say("Copying " + w.title, done / (double)all); var t = Run("-s " + Arg(serial) + " push " + Arg(w.path) + " " + Arg(part), 60 * 60 * 1000, stop);
-                    while (await Task.WhenAny(t, Task.Delay(1500)) != t) { long s; try { if (long.TryParse((await Shell(serial, "stat -c %s " + Q(part) + " 2>/dev/null", 10000)).Trim(), out s)) say("Copying " + w.title, (done + Math.Min(s, w.size)) / (double)all); } catch (HeadsetError) { } }
+                    stop.ThrowIfCancellationRequested(); say("Copying " + w.title, done / (double)all); var t = Run("-s " + Arg(serial) + " push " + Arg(w.path) + " " + Arg(tmp), 60 * 60 * 1000, stop);
+                    while (await Task.WhenAny(t, Task.Delay(1500)) != t) { long s; try { if (long.TryParse((await Shell(serial, "stat -c %s " + Q(tmp) + " 2>/dev/null", 10000)).Trim(), out s)) say("Copying " + w.title, (done + Math.Min(s, w.size)) / (double)all); } catch (HeadsetError) { } }
                     var r = await t; if (r.Key != 0) throw new HeadsetError("Copying " + w.title + " failed: " + r.Value.Trim().Split('\n').Last());
+                    await Shell(serial, "cp " + Q(tmp) + " " + Q(part) + " && chmod 666 " + Q(part), 600000, true);   // 666, or the game can't read it
                     good = Regex.IsMatch(await Shell(serial, "sha256sum " + Q(part), 180000), @"^\\?" + w.sha);
                 }
-                if (!good) { await Shell(serial, "rm -f " + Q(part)); throw new HeadsetError(w.title + " arrived damaged twice. Try another cable or USB port."); }
+                if (!good) throw new HeadsetError(w.title + " arrived damaged twice. Try another cable or USB port.");
                 await Shell(serial, "mv -f " + Q(part) + " " + Q(dir + "/" + w.name), 30000, true);
+            }
+            finally { try { Shell(serial, "rm -f " + Q(tmp) + " " + Q(part), 15000).Wait(16000); } catch { } }
         }
         async Task Room(string serial, long all) { var free = await Free(serial); if (free > 0 && free < all + (300L << 20)) throw new HeadsetError("Not enough space on the headset: " + Say.Mb(all) + " needed, " + Say.Mb(free) + " free."); }
 
@@ -158,15 +163,15 @@ namespace H3ModLoader
         /// <summary>Puts the files of FootlongMods in place. All of them have to be on the headset and checked first, and the ones from before are kept in "mods-old".</summary>
         public async Task PutMods(string serial, List<Wanted> files, Action<string, double> say, CancellationToken stop)
         {
-            string fresh = Base + "/mods-new", old = Base + "/mods-old/" + DateTime.Now.ToString("yyyyMMdd-HHmmss"); long all = files.Sum(f => f.size), done = 0; await Room(serial, all * 2); await Shell(serial, "rm -rf " + fresh + "; mkdir -p " + fresh + " " + old + " " + PluginDir, 30000, true);
+            string fresh = Base + "/mods-new", old = Base + "/mods-old/" + DateTime.Now.ToString("yyyyMMdd-HHmmss"); long all = files.Sum(f => f.size), done = 0; await Room(serial, all * 2); await Shell(serial, "rm -rf " + fresh + " " + Tmp + "*; mkdir -p " + fresh + " " + PluginDir, 30000, true);
             foreach (var f in files) { await Copy(serial, f, fresh, done, all, say, stop); done += f.size; }
             stop.ThrowIfCancellationRequested(); if (await Playing(serial)) throw new HeadsetError("H3VR2 was started in the meantime. Close it and try again, nothing was changed."); say("Putting it in place", 1); var names = string.Join(" ", files.Select(f => Q(f.name)));
-            await Shell(serial, "cd " + PluginDir + " && for f in " + names + "; do if [ -f \"$f\" ]; then cp \"$f\" " + old + "/ || exit 1; fi; done", 60000, true);
+            await Shell(serial, "mkdir -p " + old + " && cd " + PluginDir + " && for f in " + names + "; do if [ -f \"$f\" ]; then cp \"$f\" " + old + "/ || exit 1; fi; done", 60000, true);
             await Shell(serial, "cd " + PluginDir + " && for f in " + names + "; do mv -f " + fresh + "/\"$f\" \"$f\" || exit 1; done", 60000, true);
             await Shell(serial, "cd " + PluginDir + " && chmod a+rw *.dll 2>/dev/null; rmdir " + fresh + " 2>/dev/null; if [ -n \"$(ls -A .h3update 2>/dev/null)\" ]; then mkdir -p " + old + "/waiting && mv .h3update/* " + old + "/waiting/ 2>/dev/null; fi; true");   // an older update the game still had waiting would undo this one
             var now = await PluginSums(serial); string s; if (!files.All(f => now.TryGetValue(f.name, out s) && s == f.sha)) throw new HeadsetError("Not every file arrived in its place. Press Update again.");
         }
         /// <summary>A pack that the game keeps up to date by itself from then on.</summary>
-        public async Task PutPack(string serial, Wanted w, Action<string, double> say, CancellationToken stop) { await Room(serial, w.size); await Shell(serial, "mkdir -p " + On, 30000, true); await Copy(serial, w, On, 0, w.size, say, stop); }
+        public async Task PutPack(string serial, Wanted w, Action<string, double> say, CancellationToken stop) { await Room(serial, w.size * 2); await Shell(serial, "mkdir -p " + On + "; chmod 777 " + On + " 2>/dev/null; true", 30000, true); await Copy(serial, w, On, 0, w.size, say, stop); }
     }
 }

@@ -100,7 +100,7 @@ namespace H3ModLoader
         public long Size;
         public DateTime Time;
         public bool Private;                                   // its maker says: don't share
-        public bool Gun; public HashSet<string> Gives = new HashSet<string>(), Needs = new HashSet<string>();   // kinds of magazine that aren't the game's own
+        public bool Gun; public HashSet<string> Gives = new HashSet<string>(), Needs = new HashSet<string>();   // kinds of magazine that aren't the game's own, and "rounds:(id of a pack with ammunition)"
         public HashSet<string> Inside = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // ids of all packs in it, its own included
 
         static readonly Regex Closed = new Regex(@"\b(don['’]?t|do not|never)\s+(share|upload|distribute|pass)|^\s*private\s*[:.]", RegexOptions.IgnoreCase);
@@ -140,7 +140,7 @@ namespace H3ModLoader
                     }
                     else
                     {
-                        var items = Get(d, "items") as IList; var t = Str(d, "type"); m.Type = t; if (items != null && t == "items") foreach (var x in items) Magazines(m, z.GetEntry(x as string ?? ""));
+                        var items = Get(d, "items") as IList; var t = Str(d, "type"); m.Type = t; if (items != null && t == "items") foreach (var x in items) Magazines(m, z.GetEntry(x as string ?? "")); if (m.Id != "" && z.GetEntry("ammo/calibres.json") != null) m.Gives.Add("rounds:" + Key(m.Id));
                         m.Kind = items != null ? (items.Count == 1 ? "1 item" : items.Count + " items") : t == "" ? "mod" : t == "level" ? "map" : t;
                     }
                     if (m.Id != "") m.Inside.Add(m.Id);
@@ -151,12 +151,14 @@ namespace H3ModLoader
             return m;
         }
 
-        static readonly Regex KindOf = new Regex("\"kind\"\\s*:\\s*\"(gun|magazine)\""), MagOf = new Regex("\"magazineType\"\\s*:\\s*\"extref://anvil\\.mustard/([^\"]+)\"");
+        static readonly Regex KindOf = new Regex("\"kind\"\\s*:\\s*\"(gun|magazine)\""), MagOf = new Regex("\"magazineType\"\\s*:\\s*\"extref://anvil\\.mustard/([^\"]+)\""), RoundOf = new Regex("\"defaultRound\"\\s*:\\s*\"extref://mustard\\.([^/\"]+)/ItemDef/");
         static void Magazines(ModInfo m, ZipArchiveEntry e)   // only looked for, not parsed: the hand poses make these files long
         {
             if (e == null || e.Length > 8 << 20) return; string s; using (var r = new StreamReader(e.Open(), Encoding.UTF8)) s = r.ReadToEnd(); var k = KindOf.Match(s); if (!k.Success) return; bool gun = k.Groups[1].Value == "gun"; if (gun) m.Gun = true;
             foreach (Match x in MagOf.Matches(s)) (gun ? m.Needs : m.Gives).Add(x.Groups[1].Value);
+            if (gun) foreach (Match x in RoundOf.Matches(s)) if (Key(x.Groups[1].Value) != Key(m.Id)) m.Needs.Add("rounds:" + Key(x.Groups[1].Value));
         }
+        static string Key(string id) { return new string(id.Trim().ToLowerInvariant().Select(c => char.IsLetterOrDigit(c) || c == '_' || c == '-' ? c : '_').ToArray()); }   // the way the game writes a pack's id
         void Take(Dictionary<string, object> d)
         {
             Id = Str(d, "id"); if (Str(d, "name") != "") Name = Str(d, "name"); Author = Str(d, "author"); Version = Str(d, "version"); Description = Str(d, "description"); if (Shut(d)) Private = true;

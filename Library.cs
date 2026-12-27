@@ -15,6 +15,11 @@ namespace H3ModLoader
         public string Id = "", Path = "", Collection = "", Category = "", Name = "", Picture; public ModInfo Info;
         public string Group { get { return Category == "" ? Collection : Collection + ": " + Category; } }
         public string Folder { get { return System.IO.Path.GetDirectoryName(Path); } }
+        /// <summary>What this one gets from the other: "magazine", "rounds" or "magazine and rounds".</summary>
+        public string Lacks(LibItem from)
+        {
+            var l = Info.Needs.Where(t => !Info.Gives.Contains(t) && from.Info.Gives.Contains(t)).ToList(); bool r = l.Any(t => t.StartsWith("rounds:")), m = l.Any(t => !t.StartsWith("rounds:")); return m && r ? "magazine and rounds" : r ? "rounds" : "magazine";
+        }
     }
     /// <summary>One file for the headset. File is set when it is copied the way it is.</summary>
     public class Bundle { public string Slug = "", Title = "", File; public List<LibItem> Items = new List<LibItem>(); }
@@ -49,7 +54,7 @@ namespace H3ModLoader
         }
         static int Rank(LibItem i) { return i.Collection == Pulled ? 2 : i.Collection == Mine ? 1 : 0; }
 
-        // ---- magazines: a gun can need the magazine that is in another gun's file
+        // ---- magazines and rounds: a gun can need the magazine that is in another gun's file, or a pack with its ammunition
         public List<LibItem> Of(IEnumerable<string> ids) { var h = new HashSet<string>(ids, StringComparer.OrdinalIgnoreCase); return items.Where(i => h.Contains(i.Id)).ToList(); }
         /// <summary>Things whose magazine this one needs and that aren't chosen yet.</summary>
         public List<LibItem> Missing(LibItem i, ICollection<LibItem> chosen)
