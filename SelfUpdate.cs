@@ -20,7 +20,7 @@ namespace H3ModLoader
 
     public static class SelfUpdate
     {
-        public const string Version = "1.1.1";
+        public const string Version = "1.1.2";
         public static string Repo = "overseeringeyes/H3-Mod-Loader"; // "account/repository"; empty = never looks
         public const string Asset = "H3ModLoader.exe"; const long Most = 50L << 20;
         public static string Page { get { return Web.Files + "/" + Repo + "/releases"; } }

@@ -102,6 +102,9 @@ namespace H3ModLoader
         public bool Private;                                   // its maker says: don't share
         public bool Gun; public HashSet<string> Gives = new HashSet<string>(), Needs = new HashSet<string>();   // kinds of magazine that aren't the game's own, and "rounds:(id of a pack with ammunition)"
         public HashSet<string> Inside = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // ids of all packs in it, its own included
+        public bool Own;                                       // a pack of packs that also has things of its own
+        /// <summary>Is everything in it also in the others? The name of a pack of packs doesn't count, only what is in it.</summary>
+        public bool Within(ICollection<string> others) { return Inside.Count > 0 && Inside.All(x => others.Contains(x) || !Own && Inside.Count > 1 && string.Equals(x, Id, StringComparison.OrdinalIgnoreCase)); }
 
         static readonly Regex Closed = new Regex(@"\b(don['’]?t|do not|never)\s+(share|upload|distribute|pass)|^\s*private\s*[:.]", RegexOptions.IgnoreCase);
         static readonly ConcurrentDictionary<string, ModInfo> cache = new ConcurrentDictionary<string, ModInfo>(StringComparer.OrdinalIgnoreCase);
@@ -129,6 +132,7 @@ namespace H3ModLoader
                     var packs = Get(d, "packs") as IList;
                     if (packs != null)
                     {
+                        m.Own = Has(d, "items") || Has(d, "levels");
                         foreach (var p in packs)
                         {
                             var o = p as Dictionary<string, object>; var dir = (o != null ? Str(o, "path") : p as string) ?? ""; dir = dir.Replace('\\', '/').Trim('/'); if (dir == "") continue;
@@ -163,6 +167,7 @@ namespace H3ModLoader
         {
             Id = Str(d, "id"); if (Str(d, "name") != "") Name = Str(d, "name"); Author = Str(d, "author"); Version = Str(d, "version"); Description = Str(d, "description"); if (Shut(d)) Private = true;
         }
+        static bool Has(Dictionary<string, object> d, string k) { var l = Get(d, k) as IList; return l != null && l.Count > 0; }
         static bool Shut(Dictionary<string, object> d) { object v = Get(d, "private"); return v is bool && (bool)v || Closed.IsMatch(Str(d, "description")) || Closed.IsMatch(Str(d, "license")); }
         static object Get(Dictionary<string, object> d, string k) { object v; return d != null && d.TryGetValue(k, out v) ? v : null; }
         static string Str(Dictionary<string, object> d, string k) { var v = Get(d, k) as string; if (v == null) return ""; v = Regex.Replace(v, @"[\p{C}\s]+", " ").Trim(); return v.Length > 300 ? v.Substring(0, 300) : v; }
@@ -177,7 +182,7 @@ namespace H3ModLoader
             try
             {
                 var d = Store.Json.DeserializeObject(json) as Dictionary<string, object>; if (d == null) return m; m.Take(d); if (m.Id != "") m.Inside.Add(m.Id);
-                var l = Get(d, "packs") as IList; if (l != null) foreach (var p in l) { var o = p as Dictionary<string, object>; var q = ((o != null ? Str(o, "path") : p as string) ?? "").Trim('/'); if (q != "") m.Inside.Add(q.Substring(q.LastIndexOf('/') + 1)); }
+                var l = Get(d, "packs") as IList; m.Own = l != null && (Has(d, "items") || Has(d, "levels")); if (l != null) foreach (var p in l) { var o = p as Dictionary<string, object>; var q = ((o != null ? Str(o, "path") : p as string) ?? "").Trim('/'); if (q != "") m.Inside.Add(q.Substring(q.LastIndexOf('/') + 1)); }
             }
             catch { }
             return m;
@@ -289,6 +294,7 @@ namespace H3ModLoader
     public static class Say
     {
         public static string Mb(long b) { return b >= 1L << 30 ? (b / 1073741824.0).ToString("0.0") + " GB" : b >= 1 << 20 ? (b / 1048576.0).ToString("0") + " MB" : Math.Max(1, b / 1024) + " KB"; }
+        public static string Few(List<string> l) { return string.Join(", ", l.Take(5)) + (l.Count > 5 ? " and " + (l.Count - 5) + " more" : ""); }
         public static string Mods(int n) { return n == 1 ? "1 mod" : n + " mods"; }
         public static string Things(int n) { return n == 1 ? "1 thing" : n + " things"; }
     }

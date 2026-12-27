@@ -13,7 +13,7 @@ namespace H3ModLoader
 
     public class Engine : IDisposable
     {
-        public Library Lib; public string Home; public List<OnHeadset> Clashes = new List<OnHeadset>();
+        public Library Lib; public string Home;
         public Config C; public Host Host; public Headset H = new Headset(); public Device Plugged; public string HeadsetNote = "Looking for a headset", NetNote = "";
         public List<Visitor> Visitors = new List<Visitor>(); public Dictionary<string, string> FriendNote = new Dictionary<string, string>();
         public event Action Changed; public event Action<string, double> Progress;    // progress < 0: finished
@@ -69,7 +69,7 @@ namespace H3ModLoader
                 Say("Reading the pack", 0); var q = Quick(id); var w = await Task.Run(() => Wants(id)); var r = await H.Put(d.serial, w, Mine(d.serial), Say, Stop.Token); C.active = id; C.put[d.serial] = id + q; if (r.game != "") C.gameVersion = r.game; Save();
                 var t = r.copied + r.back + r.off == 0 ? "Everything was already on the headset." : "Done: " + string.Join(", ", new[] { r.copied > 0 ? H3ModLoader.Say.Mods(r.copied) + " copied (" + H3ModLoader.Say.Mb(r.bytes) + ")" : null, r.back > 0 ? r.back + " switched back on" : null, r.off > 0 ? r.off + " moved aside" : null }.Where(x => x != null)) + ".";
                 if (r.copied + r.back + r.off > 0) t += r.playing ? " Restart the game to use them." : " They load the next time the game starts.";
-                Clashes = r.others.Where(o => o.clash != "").ToList(); int clash = Clashes.Count; if (clash > 0) t += " Careful: " + H3ModLoader.Say.Mods(clash) + " on the headset " + (clash == 1 ? "has" : "have") + " the same things in it. Look under Installed Mods and switch " + (clash == 1 ? "it" : "them") + " off."; else if (r.others.Count > 0) t += " " + H3ModLoader.Say.Mods(r.others.Count) + " from elsewhere stayed on; see Installed Mods.";
+                t += Swapped(r.replaced); var part = r.others.Where(o => o.clash != "").Select(o => o.title).ToList(); if (part.Count > 0) t += " " + H3ModLoader.Say.Few(part) + (part.Count == 1 ? " has some of the same things, but also others, so it stayed on." : " have some of the same things, but also others, so they stayed on."); else if (r.replaced.Count == 0 && r.others.Count > 0) t += " " + H3ModLoader.Say.Mods(r.others.Count) + " from elsewhere stayed on; see Installed Mods.";
                 var f = C.friends.FirstOrDefault(p => p.id == id); if (f != null && f.game != "" && r.game != "" && f.game != r.game) t += " Your game is version " + r.game + " and the host has " + f.game + ". Update so you both have the same.";
                 return t;
             }
@@ -82,6 +82,23 @@ namespace H3ModLoader
             try { var no = await H.Ready(d.serial); if (no != null) throw new HeadsetError(no); var w = await Task.Run(() => Wants(C.active, false)); var l = await H.List(d.serial, Mine(d.serial), w, false); l.AddRange(await H.Plugins(d.serial)); return l; } finally { cable.Release(); }
         }
         public async Task Flip(string name, bool on) { var d = Plugged; if (d == null) throw new HeadsetError(HeadsetNote); await cable.WaitAsync(); try { await H.Switch(d.serial, name, on); } finally { cable.Release(); } }
+
+        /// <summary>Is everything in this mod also on this PC: in the library, in a pack or from a friend?</summary>
+        public bool Kept(OnHeadset o)
+        {
+            if (o.inPack) return true; if (o.info == null) return false; var files = C.packs.SelectMany(p => p.mods).Select(m => m.path).Concat(C.friends.SelectMany(f => f.files.Select(x => Path.Combine(Store.FriendDir(f), x.name))));
+            return o.info.Within(new HashSet<string>(Lib.Items.Select(i => i.Info).Concat(files.Select(ModInfo.Of)).Where(i => i.Problem == "").SelectMany(i => i.Inside), StringComparer.OrdinalIgnoreCase));
+        }
+        /// <summary>How many guns, parts and mods are in this one file.</summary>
+        public int Things(OnHeadset o)
+        {
+            var w = o.inPack ? Wants(C.active, false).FirstOrDefault(x => x.name == o.name) : null; if (w != null) return w.inside.Count; if (o.info == null) return 1; int n = o.info.Inside.Count; return o.info.Own || n < 2 ? n : n - 1;
+        }
+        public async Task Uninstall(string serial, OnHeadset o)
+        {
+            var d = Plugged; if (d == null) throw new HeadsetError(HeadsetNote); if (d.serial != serial) throw new HeadsetError("This is another headset now. Nothing was deleted."); await cable.WaitAsync();
+            try { if (await H.Delete(serial, o) && Mine(serial).RemoveAll(n => n == o.name) > 0) Save(); } finally { cable.Release(); }
+        }
 
         public async Task Watch()   // is a headset plugged in?
         {
@@ -120,13 +137,14 @@ namespace H3ModLoader
             try { var no = await H.Ready(d.serial); if (no != null) throw new HeadsetError(no); if (await H.Playing(d.serial)) throw new HeadsetError("Close H3VR2 on the headset first, then try again."); var l = await Stalker.Fetch(s, Say, Stop.Token); await H.PutMods(d.serial, l, Say, Stop.Token); SetNew = ""; return "FootlongMods " + s.version + " is on the headset. It counts from the next start of the game."; }
             finally { Say("", -1); cable.Release(); Tell(); }
         }
+        static string Swapped(List<OnHeadset> l) { return l.Count == 0 ? "" : " Replaced: " + H3ModLoader.Say.Few(l.Select(o => o.title).ToList()) + ". The old " + (l.Count == 1 ? "one is" : "ones are") + " switched off under Installed Mods."; }
         public async Task<string> PutPack(StalkerPack p)
         {
             var d = Plugged; if (d == null) throw new HeadsetError(HeadsetNote); await cable.WaitAsync();
             try
             {
                 var no = await H.Ready(d.serial); if (no != null) throw new HeadsetError(no); var have = Same(await H.PluginSums(d.serial)) ? Set.version : await H.ModSet(d.serial); if (Web.Newer(p.minMods, have)) throw new HeadsetError(p.name + " needs FootlongMods " + p.minMods + ". Update FootlongMods first.");
-                var w = await Stalker.Fetch(p, Say, Stop.Token); await H.PutPack(d.serial, w, Say, Stop.Token); return p.name + " is on the headset. It loads the next time the game starts, and the game keeps it up to date.";
+                var w = await Stalker.Fetch(p, Say, Stop.Token); var gone = await H.PutPack(d.serial, w, Mine(d.serial), Say, Stop.Token); return p.name + " is on the headset. It loads the next time the game starts, and the game keeps it up to date." + Swapped(gone);
             }
             finally { Say("", -1); cable.Release(); Tell(); }
         }
@@ -184,7 +202,7 @@ namespace H3ModLoader
         {
             var l = new List<Check>(); await Task.Run(() => Lib.Scan()); var broken = Lib.Items.Where(i => i.Info.Problem != "").ToList();
             if (Lib.Exists) l.Add(broken.Count == 0 ? new Check { ok = true, title = "The library is fine", text = Lib.Items.Count + " guns, parts and mods, all readable" } : new Check { ok = false, title = H3ModLoader.Say.Things(broken.Count) + " in the library can't be used", text = string.Join(", ", broken.Take(6).Select(i => i.Name + " (" + i.Info.Problem + ")")), act = "openhome", button = "Open the folder" });
-            if (Lib.Twice.Count > 0) l.Add(new Check { ok = false, title = "In the library twice", text = string.Join(", ", Lib.Twice.Take(4)) + ". Only the second one named is used.", act = "openhome", button = "Open the folder" });
+            if (Lib.Twice.Count > 0) l.Add(new Check { title = "In the library twice", text = string.Join(", ", Lib.Twice.Take(4)) + ". The newest is used, so you can delete the other one.", act = "openhome", button = "Open the folder" });
             await Online(); if (GitNote != "") l.Add(new Check { title = "Can't look for updates of the mods", text = GitNote });
             await Watch(); if (H.Adb == null) { l.Add(new Check { ok = false, title = "adb is missing", text = "It copies over USB and comes with SideQuest. Install SideQuest, or choose adb.exe.", act = "adb", button = "Choose adb.exe" }); return l; }
             var d = Plugged; if (d == null) { l.Add(new Check { ok = false, title = HeadsetNote, text = "Connect it with a USB cable, put it on and press Allow. It needs developer mode." }); return l; } l.Add(new Check { ok = true, title = HeadsetNote, text = "" });

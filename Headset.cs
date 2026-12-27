@@ -1,4 +1,4 @@
-// Headset.cs: talks to the headset over USB with adb. Nothing is ever deleted there: a mod that is switched off moves to the folder "mustard-off".
+// Headset.cs: talks to the headset over USB with adb. A mod that is switched off moves to the folder "mustard-off". Only "Uninstall" deletes one.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -12,7 +12,7 @@ using System.Threading.Tasks;
 namespace H3ModLoader
 {
     public class Device { public string serial = "", model = "", state = ""; }
-    public class Wanted { public string name = "", path = "", sha = "", title = ""; public long size; public HashSet<string> inside = new HashSet<string>(); }
+    public class Wanted { public string name = "", path = "", sha = "", title = ""; public long size; public HashSet<string> inside = new HashSet<string>(StringComparer.OrdinalIgnoreCase); }
     public class OnHeadset { public string name = "", sha = "", title = "", clash = ""; public long size; public bool on, mine, inPack, plugin; public ModInfo info; }
     public class HeadsetError : Exception { public HeadsetError(string m) : base(m) { } }
 
@@ -113,9 +113,17 @@ namespace H3ModLoader
             await Shell(serial, "mkdir -p " + On + " " + Off + " && mv -f " + Q((on ? Off : On) + "/" + name) + " " + Q((on ? On : Off) + "/" + name), 30000, true);
         }
 
-        public class Result { public int copied, back, off; public long bytes; public string game = ""; public bool playing; public List<OnHeadset> others = new List<OnHeadset>(); }
+        /// <summary>Deletes one mod from the headset, for good. True when no other file with its name is left there, switched on or off.</summary>
+        public async Task<bool> Delete(string serial, OnHeadset o)
+        {
+            if (o.plugin || !o.name.EndsWith(".mustard", StringComparison.OrdinalIgnoreCase) || o.name.IndexOfAny(new[] { '/', '\n', '\r', '\0' }) >= 0) throw new HeadsetError("Only mods can be uninstalled here.");
+            string p = Q((o.on ? On : Off) + "/" + o.name), r = await Shell(serial, "if [ ! -f " + p + " ]; then echo __none; elif rm -f " + p + " 2>&1 && [ ! -e " + p + " ]; then [ -e " + Q((o.on ? Off : On) + "/" + o.name) + " ] && echo __twin; echo __gone; fi", 60000);
+            if (r.Contains("__none")) throw new HeadsetError(o.title + " isn't in its place on the headset any more. The list is read again."); if (!r.Contains("__gone")) throw new HeadsetError("The headset didn't let go of " + o.title + ": " + r.Trim().Split('\n').Last()); return !r.Contains("__twin");
+        }
 
-        /// <summary>Puts exactly this pack on the headset. Mods of the pack before it are moved aside, mods from elsewhere stay as they are.</summary>
+        public class Result { public int copied, back, off; public long bytes; public string game = ""; public bool playing; public List<OnHeadset> others = new List<OnHeadset>(), replaced = new List<OnHeadset>(); }
+
+        /// <summary>Puts exactly this pack on the headset. Mods of the pack before it are moved aside, and so are other copies of what is in this one. Mods from elsewhere stay as they are.</summary>
         public async Task<Result> Put(string serial, List<Wanted> pack, List<string> mine, Action<string, double> say, CancellationToken stop)
         {
             var no = await Ready(serial); if (no != null) throw new HeadsetError(no); var z = new Result(); say("Looking at what is on the headset", 0);
@@ -133,7 +141,13 @@ namespace H3ModLoader
             {
                 await Copy(serial, w, On, done, all, say, stop); if (!mine.Contains(w.name)) mine.Add(w.name); done += w.size; z.copied++; z.bytes += w.size;
             }
-            say("Checking", 1); z.others = (await List(serial, mine, pack, false)).Where(o => o.on && !o.inPack).ToList(); z.game = await Version(serial); z.playing = await Playing(serial); return z;
+            say("Checking", 1); z.others = (await List(serial, mine, pack, false)).Where(o => o.on && !o.inPack).ToList(); z.replaced = await Replace(serial, z.others, pack, say); z.others.RemoveAll(z.replaced.Contains); z.game = await Version(serial); z.playing = await Playing(serial); return z;
+        }
+        /// <summary>The new files take the place of older copies: a mod with nothing in it that the new ones don't have is switched off. One that also has other things stays on, or those would be gone.</summary>
+        async Task<List<OnHeadset>> Replace(string serial, List<OnHeadset> there, List<Wanted> with, Action<string, double> say)
+        {
+            var have = new HashSet<string>(with.SelectMany(w => w.inside), StringComparer.OrdinalIgnoreCase); var l = there.Where(o => o.on && o.clash != "" && o.info != null && o.info.Within(have)).ToList();
+            foreach (var o in l) { say("Replacing " + o.title, 1); await Switch(serial, o.name, false); o.on = false; } return l;
         }
         /// <summary>One file, checked on the headset before it gets its real name. It goes through the headset's own temp folder: newer headsets don't let adb push straight into a game's folder ("remote fchown failed").</summary>
         async Task Copy(string serial, Wanted w, string dir, long done, long all, Action<string, double> say, CancellationToken stop)
@@ -172,6 +186,11 @@ namespace H3ModLoader
             var now = await PluginSums(serial); string s; if (!files.All(f => now.TryGetValue(f.name, out s) && s == f.sha)) throw new HeadsetError("Not every file arrived in its place. Press Update again.");
         }
         /// <summary>A pack that the game keeps up to date by itself from then on.</summary>
-        public async Task PutPack(string serial, Wanted w, Action<string, double> say, CancellationToken stop) { await Room(serial, w.size * 2); await Shell(serial, "mkdir -p " + On + "; chmod 777 " + On + " 2>/dev/null; true", 30000, true); await Copy(serial, w, On, 0, w.size, say, stop); }
+        public async Task<List<OnHeadset>> PutPack(string serial, Wanted w, ICollection<string> mine, Action<string, double> say, CancellationToken stop)
+        {
+            await Room(serial, w.size * 2); await Shell(serial, "mkdir -p " + On + "; chmod 777 " + On + " 2>/dev/null; true", 30000, true); await Copy(serial, w, On, 0, w.size, say, stop);
+            var one = new List<Wanted> { w }; if (w.inside.Count == 0) w.inside.UnionWith(ModInfo.Of(w.path).Inside); say("Checking", 1);
+            return await Replace(serial, (await List(serial, mine, one, false)).Where(o => !o.inPack && !o.mine).ToList(), one, say);   // what the chosen pack put there stays
+        }
     }
 }

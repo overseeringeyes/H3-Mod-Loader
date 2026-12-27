@@ -42,15 +42,24 @@ namespace H3ModLoader
                 if (!Exists) { bool had = items.Count > 0; items = new List<LibItem>(); sign = ""; return had; }
                 var files = new DirectoryInfo(Dir).GetFiles("*.mustard", SearchOption.AllDirectories).OrderBy(f => f.FullName, StringComparer.OrdinalIgnoreCase).ToList();
                 var now = string.Join("|", files.Select(f => f.FullName + f.Length + f.LastWriteTimeUtc.Ticks)); if (now == sign) return false;
-                var l = new List<LibItem>(); var ids = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); var twice = new List<string>();
+                var l = new List<LibItem>(); var by = new Dictionary<string, LibItem>(StringComparer.OrdinalIgnoreCase); var twice = new List<string>();
                 foreach (var f in files)
                 {
                     var s = f.FullName.Substring(Dir.Length).Trim('\\').Split('\\'); var i = ModInfo.Of(f.FullName); var x = new LibItem { Path = f.FullName, Info = i, Id = i.Id != "" ? i.Id : "file:" + f.Name.ToLowerInvariant() };
                     x.Collection = s.Length > 1 ? s[0] : Mine; x.Category = s.Length > 3 ? s[1] : ""; x.Name = s.Length > 2 ? s[s.Length - 2] : i.Name; var pic = Path.Combine(x.Folder, "picture.png"); if (File.Exists(pic)) x.Picture = pic;
-                    if (ids.ContainsKey(x.Id)) { twice.Add(x.Name + " (" + x.Group + ") and " + ids[x.Id]); continue; } ids[x.Id] = x.Name + " (" + x.Group + ")"; l.Add(x);
+                    LibItem was; if (by.TryGetValue(x.Id, out was)) { twice.Add(x.Name + " (" + x.Group + ") and " + was.Name + " (" + was.Group + ")"); if (!Later(x, was)) continue; l.Remove(was); }
+                    by[x.Id] = x; l.Add(x);
                 }
                 items = l.OrderBy(Rank).ThenBy(i => i.Collection, StringComparer.OrdinalIgnoreCase).ThenBy(i => i.Category, StringComparer.OrdinalIgnoreCase).ThenBy(i => i.Name, StringComparer.OrdinalIgnoreCase).ToList(); Twice = twice; sign = now; return true;
             }
+        }
+        /// <summary>Two files of the same mod: the higher version counts, then the newer file. A copy saved from the headset only counts when it is a higher version.</summary>
+        static bool Later(LibItem x, LibItem was) { if (Web.Newer(x.Info.Version, was.Info.Version)) return true; if (Web.Newer(was.Info.Version, x.Info.Version)) return false; bool a = x.Collection == Pulled, b = was.Collection == Pulled; return a != b ? b : x.Info.Time > was.Info.Time; }
+        /// <summary>Files with the same mod in them: only the newest of each stays in the list.</summary>
+        public static List<string> Newest(List<string> files)
+        {
+            var best = new Dictionary<string, ModInfo>(StringComparer.OrdinalIgnoreCase); foreach (var f in files) { var i = ModInfo.Of(f); ModInfo w; if (i.Id == "") continue; if (!best.TryGetValue(i.Id, out w) || Web.Newer(i.Version, w.Version) || !Web.Newer(w.Version, i.Version) && i.Time > w.Time) best[i.Id] = i; }
+            return files.Where(f => { var i = ModInfo.Of(f); return i.Id == "" || best[i.Id] == i || string.Equals(best[i.Id].Path, f, StringComparison.OrdinalIgnoreCase); }).ToList();
         }
         static int Rank(LibItem i) { return i.Collection == Pulled ? 2 : i.Collection == Mine ? 1 : 0; }
 

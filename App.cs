@@ -150,7 +150,7 @@ namespace H3ModLoader
         {
             F<TextBlock>("Summary").Text = E.HeadsetNote; if (there == null || E.Plugged == null) return new List<Row>(); var mods = there.Where(x => !x.plugin).ToList(); int off = mods.Count(x => !x.on), dll = there.Count - mods.Count;
             F<TextBlock>("Summary").Text = E.HeadsetNote + "  ·  " + Say.Mods(mods.Count - off) + " on" + (off > 0 ? ", " + off + " off" : "") + (dll > 0 ? ", " + dll + (dll == 1 ? " plugin" : " plugins") : "") + ", " + Say.Mb(there.Sum(x => x.size));
-            return there.OrderByDescending(x => x.clash != "" && x.on).ThenBy(x => x.plugin).ThenBy(x => x.title, StringComparer.OrdinalIgnoreCase).Select(x => new Row { Entry = x, Title = x.title, Sub = x.name + "  ·  " + Say.Mb(x.size), On = x.on, Enabled = !busy, CanSwitch = x.plugin ? Visibility.Hidden : Visibility.Visible, Note = x.plugin ? "Plugin, always on" : x.clash != "" && x.on ? "Has the same things as " + x.clash + ". Switch one of them off." : x.inPack ? "In the pack you use" : !x.on ? "Off" : x.mine ? "" : "Put here without this program", Tint = B(x.clash != "" && x.on ? "Ketchup" : "Dim") }).ToList();
+            return there.OrderByDescending(x => x.clash != "" && x.on).ThenBy(x => x.plugin).ThenBy(x => x.title, StringComparer.OrdinalIgnoreCase).Select(x => new Row { Entry = x, Title = x.title, Sub = x.name + "  ·  " + Say.Mb(x.size), On = x.on, Enabled = !busy, CanSwitch = x.plugin ? Visibility.Hidden : Visibility.Visible, CanRemove = x.plugin ? Visibility.Hidden : Visibility.Visible, Do = "Uninstall", Act = "uninstall", Note = x.plugin ? "Plugin, always on" : x.clash != "" && x.on ? "Has the same things as " + x.clash + ". Switch one of them off." : x.inPack ? "In the pack you use" : !x.on ? "Off" : x.mine ? "" : "Put here without this program", Tint = B(x.clash != "" && x.on ? "Ketchup" : "Dim") }).ToList();
         }
         void Blank(OwnPack o, FriendPack f)
         {
@@ -184,6 +184,7 @@ namespace H3ModLoader
                 case "folder": using (var f = new System.Windows.Forms.FolderBrowserDialog { Description = "Add every .mustard file in this folder and the folders inside it" }) if (f.ShowDialog() == System.Windows.Forms.DialogResult.OK) Add(new[] { f.SelectedPath }); break;
                 case "row": if (row.Entry is ModEntry) { ((ModEntry)row.Entry).on = on; E.Save(); shown = ""; Show(); Books(); } else Flip((OnHeadset)row.Entry, on); break;
                 case "remove": if (Own != null) { Own.mods.Remove((ModEntry)row.Entry); E.Save(); Show(); Books(); } break;
+                case "uninstall": Uninstall((OnHeadset)row.Entry); break;
                 case "tile": Tick((Tile)b.DataContext, ((ToggleButton)b).IsChecked == true); break;
                 case "shelf": var sh = (Shelf)b.DataContext; Choose(sh.Tiles.Select(t => t.Item).ToList(), !sh.Full); break;
                 case "chip": if (!filling) { chip = (string)b.DataContext; Shelve(); F<ScrollViewer>("LibView").ScrollToTop(); } break;
@@ -227,7 +228,7 @@ namespace H3ModLoader
         async void Add(string[] what)
         {
             var p = Own; if (p == null) return; var l = new List<string>(); foreach (var x in what) try { if (Directory.Exists(x)) l.AddRange(Directory.GetFiles(x, "*.mustard", SearchOption.AllDirectories)); else if (x.EndsWith(".mustard", StringComparison.OrdinalIgnoreCase)) l.Add(x); } catch { }
-            var add = l.Where(x => !p.mods.Any(m => string.Equals(m.path, x, StringComparison.OrdinalIgnoreCase))).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList(); if (add.Count > 5) Tell("Reading " + Say.Mods(add.Count) + "…", false); await Task.Run(() => { foreach (var x in add) ModInfo.Of(x); }); foreach (var x in add.ToList()) { var li = E.Lib.Items.FirstOrDefault(i => string.Equals(i.Path, x, StringComparison.OrdinalIgnoreCase)); if (li != null) { if (!p.picks.Contains(li.Id)) p.picks.Add(li.Id); } else p.mods.Add(new ModEntry { path = x }); } E.Save(); Show(); Books(); Tell(add.Count > 0 ? Say.Mods(add.Count) + " added." : l.Count > 0 ? "Those are already in the pack." : "There are no .mustard files in that.", add.Count + l.Count == 0);
+            var add = l.Where(x => !p.mods.Any(m => string.Equals(m.path, x, StringComparison.OrdinalIgnoreCase))).OrderBy(x => x, StringComparer.OrdinalIgnoreCase).ToList(); if (add.Count > 5) Tell("Reading " + Say.Mods(add.Count) + "…", false); int swapped = 0; await Task.Run(() => { foreach (var x in add) ModInfo.Of(x); }); add = H3ModLoader.Library.Newest(add); foreach (var x in add) { var id = ModInfo.Of(x).Id; if (id != "") { swapped += p.mods.RemoveAll(m => string.Equals(ModInfo.Of(m.path).Id, id, StringComparison.OrdinalIgnoreCase)); if (!E.Lib.Items.Any(i => string.Equals(i.Path, x, StringComparison.OrdinalIgnoreCase))) swapped += p.picks.RemoveAll(k => string.Equals(k, id, StringComparison.OrdinalIgnoreCase)); } } foreach (var x in add.ToList()) { var li = E.Lib.Items.FirstOrDefault(i => string.Equals(i.Path, x, StringComparison.OrdinalIgnoreCase)); if (li != null) { if (!p.picks.Contains(li.Id)) p.picks.Add(li.Id); } else p.mods.Add(new ModEntry { path = x }); } E.Save(); Show(); Books(); Tell(add.Count > 0 ? Say.Mods(add.Count) + " added." + (swapped > 0 ? " " + (swapped == 1 ? "One" : swapped.ToString()) + " of them took the place of an older copy in this pack." : "") : l.Count > 0 ? "Those are already in the pack." : "There are no .mustard files in that.", add.Count + l.Count == 0);
         }
         void ShareOn(bool on)
         {
@@ -249,11 +250,19 @@ namespace H3ModLoader
         async Task Renew(FriendPack f, bool loud) { try { var news = await E.Renew(f); if (news || loud) Tell(news ? f.name + " was updated to match the host." : f.name + " is the same as the host's.", false); } catch (Exception x) { if (loud) { if (x is OperationCanceledException) throw; Tell(x.Message, true); } } }
         async Task Put(string id, bool self)
         {
-            if (busy) return; busy = true; Show(); bool many = false; try { var t = await E.Put(id); Tell(t, false); many = !self && E.Clashes.Count > 0; } catch (Exception) { if (self && E.Plugged != null) E.C.put.Remove(E.Plugged.serial); throw; } finally { busy = false; Show(); if (E.Plugged != null) Look(); } if (many) Tidy();
+            if (busy) return; busy = true; Show(); try { Tell(await E.Put(id), false); } catch (Exception) { if (self && E.Plugged != null) E.C.put.Remove(E.Plugged.serial); throw; } finally { busy = false; Show(); if (E.Plugged != null) Look(); }
         }
         async void Look() { if (looking) { again = true; return; } looking = true; do { again = false; thereNote = ""; Show(); var who = cable; try { var l = await E.Look(); if (who == cable) there = l; else again = cable != ""; } catch (Exception x) { there = null; thereNote = x.Message; } } while (again); looking = false; Show(); }
         bool again;
         async void Flip(OnHeadset o, bool on) { if (busy) return; busy = true; try { await E.Flip(o.name, on); o.on = on; Tell(o.title + (on ? " is on." : " is off. It stays on the headset.") + " This counts from the next start of the game.", false); } catch (Exception x) { Tell(x.Message, true); } busy = false; shown = ""; Show(); }
+        async void Uninstall(OnHeadset o)
+        {
+            var d = E.Plugged; if (busy || d == null) return; bool kept = false; int n = 1; await Task.Run(() => { kept = E.Kept(o); n = E.Things(o); });
+            var t = (n > 1 ? "This one file has " + n + " things in it, and all of them are deleted from the headset." : "It is deleted from the headset.") + " That frees " + Say.Mb(o.size) + "." + (kept ? " The copy on this PC stays, so you can put it back." : " There is no copy on this PC, so you can't get it back." + (E.Lib.Exists ? " To keep one, press Cancel and then “Save all to this PC”." : ""));
+            if (o.inPack) t += "\n\nIt is part of the pack you use and comes back when that pack is copied again. " + (n > 1 ? "To lose it for good, or only some of what is in it, change the pack." : "Take it out of the pack too if you don't want it any more.");
+            if (!await AskFor("Uninstall “" + o.title + "”?", t, "Uninstall", null)) return; if (busy) { Tell("The headset is busy. Try again in a moment, nothing was deleted.", true); return; }
+            busy = true; shown = ""; Show(); try { await E.Uninstall(d.serial, o); if (there != null) there.Remove(o); Tell(o.title + " is uninstalled. This counts from the next start of the game.", false); } catch (Exception x) { Tell(x.Message, true); } busy = false; shown = ""; Show(); Look();
+        }
 
         // ---- the library
         string forPack = "", chip = "All", shelved = "", chips = ""; bool checking, recheck; List<Check> checks, official; readonly Dictionary<string, Tile> tiles = new Dictionary<string, Tile>(); List<Shelf> shelves = new List<Shelf>();
@@ -297,21 +306,15 @@ namespace H3ModLoader
             var l = new List<string>(); foreach (var x in what) try { if (Directory.Exists(x)) l.AddRange(Directory.GetFiles(x, "*.mustard", SearchOption.AllDirectories)); else if (x.EndsWith(".mustard", StringComparison.OrdinalIgnoreCase)) l.Add(x); } catch { }
             bool lib = at == LibId; if (!E.Lib.Exists) { Add(what); return; } if (l.Count == 0) { Tell("There are no .mustard files in that.", true); return; } Tell("Reading " + Say.Mods(l.Count) + "…", false);
             var inside = E.Lib.Dir.TrimEnd('\\') + "\\"; var known = await Task.Run(() => l.Where(f => { var i = ModInfo.Of(f); return i.Id != "" && E.Lib.Get(i.Id) != null && !Path.GetFullPath(f).StartsWith(inside, StringComparison.OrdinalIgnoreCase); }).ToList());
-            if (known.Count > 0 && await AskFor(known.Count == 1 ? "Update “" + E.Lib.Get(ModInfo.Of(known[0]).Id).Name + "” in the library?" : "Update " + known.Count + " guns in the library?", "The new " + (known.Count == 1 ? "file takes" : "files take") + " the place of what is there now. The versions from before are kept in the folder “Old versions”, and a right-click on the gun puts them back.", "Update", null)) await Take(known, false);
+            if (known.Count > 0) await Take(known, false);   // the same mod again is an update, no question asked
             var rest = l.Except(known).ToList(); if (rest.Count == 0) return; if (lib) await Take(rest, true); else Add(rest.ToArray());
         }
         async Task Take(List<string> files, bool add)
         {
-            try { var t = await Task.Run(() => E.Lib.Take(files, add)); shelved = ""; shown = ""; Show(); Books(); Tell(string.Join(" ", new[] { t.Updated.Count > 0 ? "Updated: " + Few(t.Updated) + "." : "", t.Added.Count > 0 ? "New in the library: " + Few(t.Added) + "." : "", t.Same.Count > 0 ? "Already the same: " + Few(t.Same) + "." : "", t.Bad.Count > 0 ? "Not taken: " + Few(t.Bad) + "." : "" }.Where(x => x != "")), t.Bad.Count > 0); } catch (Exception x) { Tell(x.Message, true); }
+            try { var t = await Task.Run(() => E.Lib.Take(files, add)); shelved = ""; shown = ""; Show(); Books(); Tell(string.Join(" ", new[] { t.Updated.Count > 0 ? "Updated: " + Say.Few(t.Updated) + ". A right-click on " + (t.Updated.Count == 1 ? "it" : "one") + " in the library puts the old version back." : "", t.Added.Count > 0 ? "New in the library: " + Say.Few(t.Added) + "." : "", t.Same.Count > 0 ? "Already the same: " + Say.Few(t.Same) + "." : "", t.Bad.Count > 0 ? "Not taken: " + Say.Few(t.Bad) + "." : "" }.Where(x => x != "")), t.Bad.Count > 0); } catch (Exception x) { Tell(x.Message, true); }
         }
-        static string Few(List<string> l) { return string.Join(", ", l.Take(5)) + (l.Count > 5 ? " and " + (l.Count - 5) + " more" : ""); }
         async void Before(LibItem i) { if (!await AskFor("Put the version of “" + i.Name + "” from before back?", "The one that is there now is kept too, so you can switch back again the same way.", "Put it back", null)) return; Guard(async () => { bool ok = await Task.Run(() => E.Lib.Back(i)); shelved = ""; Show(); Tell(ok ? i.Name + " is back to the version from before." : "There is no version from before.", !ok); }); }
         async Task Pull() { if (busy) return; busy = true; Show(); try { Tell(await E.Pull(), false); } finally { busy = false; shelved = ""; Show(); } }
-        async void Tidy()
-        {
-            var c = E.Clashes.ToList(); if (!await AskFor(c.Count == 1 ? "Switch the double off?" : "Switch " + c.Count + " doubles off?", "These were on the headset already and have the same things in them as your pack: " + Few(c.Select(o => o.title).ToList()) + ". Switched off they stay on the headset, and Installed Mods switches them on again.", "Switch off", null)) return;
-            if (busy) return; busy = true; int n = 0; try { foreach (var o in c) { Tell("Switching off " + o.title + "…", false); await E.Flip(o.name, false); n++; } Tell(Say.Mods(n) + " switched off. This counts from the next start of the game.", false); } catch (Exception x) { Tell(x.Message, true); } busy = false; shown = ""; Look();
-        }
 
         // ---- tools
         string Balance { get { return Path.Combine(E.Home, "Tools", "Gun Balance", "Gun Balance.exe"); } }
