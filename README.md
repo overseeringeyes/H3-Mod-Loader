@@ -11,8 +11,9 @@ A Windows program that puts `.mustard` mods for **H3VR2** (Footlong) on a Quest 
 - **"Official" Unofficial Mods**: shows and installs the newest FootlongMods and mod packs by [STALKERLOVESONG](https://github.com/STALKERLOVESONG).
 - **Check-up**: says in plain words what is wrong with the cable, the game or the mods.
 - Nothing you had on the headset is deleted. A mod that is switched off moves to another folder there.
+- **[Gun Balance](gun-balance)**, an extra program: change what guns cost, their recoil, and how often they turn up.
 
-There are **no mods and no game files** in this repository.
+There are **no guns and no game files** in this repository.
 
 ## Install
 

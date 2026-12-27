@@ -1,4 +1,8 @@
 *.exe
+*.dll
+*.zip
 *.old
 *.new
 Data/
+suggested-prices.json
+balance*.json

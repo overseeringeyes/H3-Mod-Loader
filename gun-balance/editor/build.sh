@@ -1,0 +1,5 @@
+#!/bin/sh
+# makes Gun Balance.exe with the compiler of the .NET SDK; it runs on any Windows 10 or 11.  build.sh [folder with Test.cs]
+cd "$(dirname "$0")"; R="C:/Program Files (x86)/Reference Assemblies/Microsoft/Framework/.NETFramework/v4.8"; CSC="$(cygpath -m "$(ls -d "/c/Program Files/dotnet/sdk/"*/Roslyn/bincore/csc.dll | sort -V | tail -1)")"; set -- "$1"
+go() { dotnet "$CSC" -nologo -noconfig -nostdlib -langversion:latest -optimize+ -nowarn:1701,1702 "-r:$R/mscorlib.dll" "-r:$R/System.dll" "-r:$R/System.Core.dll" "-r:$R/System.Xml.dll" "-r:$R/System.Xaml.dll" "-r:$R/WindowsBase.dll" "-r:$R/PresentationCore.dll" "-r:$R/PresentationFramework.dll" "-r:$R/System.IO.Compression.dll" "-r:$R/System.IO.Compression.FileSystem.dll" "-r:$R/System.Web.Extensions.dll" -res:ui.xaml,ui.xaml -res:game-prices.json,game-prices.json "$@"; }
+go -target:winexe -platform:anycpu "-out:${OUT:-Gun Balance.exe}" Core.cs App.cs && { [ -z "$1" ] || go -target:exe -main:Test "-out:$1/test.exe" Core.cs App.cs "$1/Test.cs"; }
